@@ -1,129 +1,297 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <title>Web Audio Step Sequencer</title>
-  <style>
-    body { font-family: sans-serif; background: #1e1e24; color: #fff; padding: 20px; }
-    .controls { margin-bottom: 20px; display: flex; gap: 15px; align-items: center; }
-    .grid { display: grid; grid-template-columns: 60px repeat(8, 40px); gap: 6px; }
-    .step { width: 40px; height: 40px; background: #2b2b36; border: 1px solid #444; cursor: pointer; }
-    .step.active { background: #00d2ff; }
-    .step.playing { border: 2px solid #ffaa00; }
-  </style>
-</head>
-<body>
-
-  <div class="controls">
-    <button id="playBtn">Play</button>
-    <label>BPM: <input type="range" id="bpm" min="60" max="180" value="120"> <span id="bpmVal">120</span></label>
-  </div>
-  <div class="grid" id="sequencerGrid"></div>
-
-  <script>
-    const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-    const notes = [523.25, 440.00, 392.00, 329.63]; // C5, A4, G4, E4
-    const noteNames = ['C5', 'A4', 'G4', 'E4'];
-    const steps = 8;
-    
-    // State: 4 rows x 8 steps
-    const gridState = Array.from({ length: notes.length }, () => Array(steps).fill(false));
-    let isPlaying = false;
-    let currentStep = 0;
-    let nextNoteTime = 0.0;
-    let bpm = 120;
-    const notesInQueue = [];
-
-    // 1. Build the GUI
-    const gridEl = document.getElementById('sequencerGrid');
-    notes.forEach((_, rowIdx) => {
-      const label = document.createElement('div');
-      label.textContent = noteNames[rowIdx];
-      label.style.alignSelf = 'center';
-      gridEl.appendChild(label);
-
-      for (let stepIdx = 0; stepIdx < steps; stepIdx++) {
-        const btn = document.createElement('button');
-        btn.className = 'step';
-        btn.dataset.row = rowIdx;
-        btn.dataset.step = stepIdx;
-        btn.addEventListener('click', () => {
-          gridState[rowIdx][stepIdx] = !gridState[rowIdx][stepIdx];
-          btn.classList.toggle('active', gridState[rowIdx][stepIdx]);
-        });
-        gridEl.appendChild(btn);
+  <head>
+    <meta charset="UTF-8" />
+    <title>Web Audio Step Sequencer</title>
+    <style>
+      body {
+        font-family: sans-serif;
+        background: #1e1e24;
+        color: #fff;
+        padding: 20px;
       }
-    });
-
-    // 2. Sound Generator with ADSR-style ramp
-    function triggerSynth(freq, time) {
-      const osc = audioCtx.createOscillator();
-      const gain = audioCtx.createGain();
-      osc.type = 'square';
-      osc.frequency.setValueAtTime((freq*0.5), time);
-
-      gain.gain.setValueAtTime(0.001, time);
-      gain.gain.exponentialRampToValueAtTime(0.3, time + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.001, time + 0.25);
-
-      osc.connect(gain);
-      gain.connect(audioCtx.destination);
-      osc.start(time);
-      osc.stop(time + 0.26);
-    }
-
-    // 3. Look-Ahead Audio Scheduler
-    function scheduler() {
-      while (nextNoteTime < audioCtx.currentTime + 0.1) {
-        // Schedule active notes for currentStep
-        notes.forEach((freq, rowIdx) => {
-          if (gridState[rowIdx][currentStep]) {
-            triggerSynth(freq, nextNoteTime);
-          }
-        });
-        notesInQueue.push({ step: currentStep, time: nextNoteTime });
-
-        // Advance step (eighth notes)
-        const secondsPerBeat = 60.0 / bpm;
-        nextNoteTime += 0.5 * secondsPerBeat;
-        currentStep = (currentStep + 1) % steps;
+      .controls {
+        margin-bottom: 20px;
+        display: flex;
+        gap: 20px;
+        align-items: center;
       }
-      if (isPlaying) setTimeout(scheduler, 25);
-    }
-
-    // 4. Visual Playhead Loop
-    function draw() {
-      let drawStep = -1;
-      const currentTime = audioCtx.currentTime;
-      while (notesInQueue.length && notesInQueue[0].time < currentTime) {
-        drawStep = notesInQueue[0].step;
-        notesInQueue.shift();
+      .grid {
+        display: grid;
+        grid-template-columns: 100px repeat(32, 25px);
+        gap: 10px;
       }
-      if (drawStep !== -1) {
-        document.querySelectorAll('.step').forEach(el => {
-          el.classList.toggle('playing', Number(el.dataset.step) === drawStep);
-        });
+      .step {
+        width: 30px;
+        height: 30px;
+        background: #2b2b36;
+        border: 1px solid #444;
+        cursor: pointer;
       }
-      if (isPlaying) requestAnimationFrame(draw);
-    }
-
-    // Controls
-    document.getElementById('playBtn').addEventListener('click', (e) => {
-      if (audioCtx.state === 'suspended') audioCtx.resume();
-      isPlaying = !isPlaying;
-      e.target.textContent = isPlaying ? 'Stop' : 'Play';
-      if (isPlaying) {
-        currentStep = 0;
-        nextNoteTime = audioCtx.currentTime + 0.05;
-        scheduler();
-        requestAnimationFrame(draw);
+      .step.active {
+        background: #00d2ff;
       }
-    });
+      .step.playing {
+        border: 2px solid #ffaa00;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="controls">
+      <button id="playBtn">Play</button>
+      <label
+        >BPM: <input type="range" id="bpm" min="60" max="180" value="120" />
+        <span id="bpmVal">120</span></label
+      >
+      <label>
+        Filter:
+        <input type="range" id="lpf" min="0" max="1" step="0.01" value="1" />
+        <span id="lpfVal">20000</span> Hz
+      </label>
+    </div>
+    <div class="grid" id="sequencerGrid"></div>
+    <script>
+      const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
 
-    document.getElementById('bpm').addEventListener('input', (e) => {
-      bpm = Number(e.target.value);
-      document.getElementById('bpmVal').textContent = bpm;
-    });
-  </script>
-</body>
+      const masterFilter = audioCtx.createBiquadFilter();
+      masterFilter.type = "lowpass";
+      masterFilter.frequency.value = 20000;
+      masterFilter.Q.value = 1.5;
+      masterFilter.connect(audioCtx.destination);
+
+      const notes = [16000, 200, 150, 200, 100];
+      const noteNames = ["Hi-Hat", "Hi Tom", "Low Tom", "Snare", "Kick"];
+      const steps = 32;
+
+      // State: 6 rows x 32 steps
+      const gridState = Array.from({ length: notes.length }, () =>
+        Array(steps).fill(false),
+      );
+      let isPlaying = false;
+      let currentStep = 0;
+      let nextNoteTime = 0.0;
+      let bpm = 120;
+      const notesInQueue = [];
+
+      // 1. Build the GUI
+      const gridEl = document.getElementById("sequencerGrid");
+      notes.forEach((_, rowIdx) => {
+        const label = document.createElement("div");
+        label.textContent = noteNames[rowIdx];
+        label.style.alignSelf = "center";
+        gridEl.appendChild(label);
+
+        for (let stepIdx = 0; stepIdx < steps; stepIdx++) {
+          const btn = document.createElement("button");
+          btn.className = "step";
+          btn.dataset.row = rowIdx;
+          btn.dataset.step = stepIdx;
+          btn.addEventListener("click", () => {
+            gridState[rowIdx][stepIdx] = !gridState[rowIdx][stepIdx];
+            btn.classList.toggle("active", gridState[rowIdx][stepIdx]);
+          });
+          gridEl.appendChild(btn);
+        }
+      });
+
+      // 2. Sound Generator with ADSR-style ramp
+
+      function triggerHihat(freq, time) {
+        const bufferSize = audioCtx.sampleRate * 2;
+        const noiseBuffer = audioCtx.createBuffer(
+          1,
+          bufferSize,
+          audioCtx.sampleRate,
+        );
+        const output = noiseBuffer.getChannelData(0);
+        for (let i = 0; i < bufferSize; i++) {
+          output[i] = Math.random() * 2 - 1;
+        }
+
+        const noise1 = audioCtx.createBufferSource();
+        noise1.buffer = noiseBuffer;
+        noise1.loop = true;
+
+        const noiseGain = audioCtx.createGain();
+        const highpass = audioCtx.createBiquadFilter();
+        highpass.type = "highpass";
+        highpass.frequency.setValueAtTime(10000, time);
+
+        noiseGain.gain.setValueAtTime(0.001, time);
+        noiseGain.gain.exponentialRampToValueAtTime(0.1, time + 0.001);
+        noiseGain.gain.exponentialRampToValueAtTime(0.001, time + 0.045);
+
+        noise1.connect(highpass);
+        highpass.connect(noiseGain);
+        noiseGain.connect(masterFilter);
+        noise1.start(time);
+        noise1.stop(time + 0.05);
+      }
+
+      function triggerHigh(freq, time) {
+        const osc1 = audioCtx.createOscillator();
+        const gain1 = audioCtx.createGain();
+        osc1.type = "sine";
+        osc1.frequency.setValueAtTime(freq, time);
+
+        gain1.gain.setValueAtTime(0.001, time);
+        gain1.gain.exponentialRampToValueAtTime(0.1, time + 0.01);
+        gain1.gain.exponentialRampToValueAtTime(0.001, time + 0.25);
+
+        osc1.connect(gain1);
+        gain1.connect(masterFilter);
+        osc1.start(time);
+        osc1.stop(time + 0.26);
+      }
+
+      function triggerLow(freq, time) {
+        const osc2 = audioCtx.createOscillator();
+        const gain2 = audioCtx.createGain();
+        osc2.type = "sine";
+        osc2.frequency.setValueAtTime(freq, time);
+
+        gain2.gain.setValueAtTime(0.001, time);
+        gain2.gain.exponentialRampToValueAtTime(0.1, time + 0.01);
+        gain2.gain.exponentialRampToValueAtTime(0.001, time + 0.25);
+
+        osc2.connect(gain2);
+        gain2.connect(masterFilter);
+        osc2.start(time);
+        osc2.stop(time + 0.26);
+      }
+
+      function triggerSnare(freq, time) {
+        const bufferSize = audioCtx.sampleRate * 2;
+        const noiseBuffer = audioCtx.createBuffer(
+          1,
+          bufferSize,
+          audioCtx.sampleRate,
+        );
+        const output = noiseBuffer.getChannelData(0);
+        for (let i = 0; i < bufferSize; i++) {
+          output[i] = Math.random() * 2 - 1;
+        }
+
+        const noise2 = audioCtx.createBufferSource();
+        noise2.buffer = noiseBuffer;
+        noise2.loop = true;
+
+        const noiseGain = audioCtx.createGain();
+        const highpass = audioCtx.createBiquadFilter();
+        highpass.type = "highpass";
+        highpass.frequency.setValueAtTime(200, time);
+
+        noiseGain.gain.setValueAtTime(0.001, time);
+        noiseGain.gain.exponentialRampToValueAtTime(0.1, time + 0.001);
+        noiseGain.gain.exponentialRampToValueAtTime(0.001, time + 0.25);
+
+        noise2.connect(highpass);
+        highpass.connect(noiseGain);
+        noiseGain.connect(masterFilter);
+        noise2.start(time);
+        noise2.stop(time + 0.26);
+      }
+
+      function triggerKick(freq, time) {
+        const osc3 = audioCtx.createOscillator();
+        const gain3 = audioCtx.createGain();
+        osc3.type = "sine";
+        osc3.frequency.setValueAtTime(freq, time);
+
+        gain3.gain.setValueAtTime(0.001, time);
+        gain3.gain.exponentialRampToValueAtTime(0.5, time + 0.01);
+        gain3.gain.exponentialRampToValueAtTime(0.001, time + 0.25);
+
+        osc3.connect(gain3);
+        gain3.connect(masterFilter);
+        osc3.start(time);
+        osc3.stop(time + 0.26);
+      }
+      // 3. Look-Ahead Audio Scheduler
+      function scheduler() {
+        while (nextNoteTime < audioCtx.currentTime + 0.1) {
+          // Schedule active notes for currentStep
+          notes.forEach((freq, rowIdx) => {
+            if (gridState[rowIdx][currentStep]) {
+              switch (noteNames[rowIdx]) {
+                case "Hi-Hat":
+                  triggerHihat(freq, nextNoteTime);
+                  break;
+                case "Hi Tom":
+                  triggerHigh(freq, nextNoteTime);
+                  break;
+                case "Low Tom":
+                  triggerLow(freq, nextNoteTime);
+                  break;
+                case "Snare":
+                  triggerSnare(freq, nextNoteTime);
+                  break;
+                case "Kick":
+                  triggerKick(freq, nextNoteTime);
+                  break;
+              }
+            }
+          });
+          notesInQueue.push({ step: currentStep, time: nextNoteTime });
+
+          // Advance step (sixteenth notes)
+          const secondsPerBeat = 60.0 / bpm;
+          nextNoteTime += 0.25 * secondsPerBeat;
+          currentStep = (currentStep + 1) % steps;
+        }
+        if (isPlaying) setTimeout(scheduler, 25);
+      }
+
+      // 4. Visual Playhead Loop
+      function draw() {
+        let drawStep = -1;
+        const currentTime = audioCtx.currentTime;
+        while (notesInQueue.length && notesInQueue[0].time < currentTime) {
+          drawStep = notesInQueue[0].step;
+          notesInQueue.shift();
+        }
+        if (drawStep !== -1) {
+          document.querySelectorAll(".step").forEach((el) => {
+            el.classList.toggle(
+              "playing",
+              Number(el.dataset.step) === drawStep,
+            );
+          });
+        }
+        if (isPlaying) requestAnimationFrame(draw);
+      }
+
+      // Controls
+      document.getElementById("playBtn").addEventListener("click", (e) => {
+        if (audioCtx.state === "suspended") audioCtx.resume();
+        isPlaying = !isPlaying;
+        e.target.textContent = isPlaying ? "Stop" : "Play";
+        if (isPlaying) {
+          currentStep = 0;
+          nextNoteTime = audioCtx.currentTime + 0.05;
+          scheduler();
+          requestAnimationFrame(draw);
+        }
+      });
+
+      document.getElementById("bpm").addEventListener("input", (e) => {
+        bpm = Number(e.target.value);
+        document.getElementById("bpmVal").textContent = bpm;
+      });
+
+      document.getElementById("lpf").addEventListener("input", (e) => {
+        const minFreq = 110;
+        const maxFreq = 20000;
+        const sliderPos = Number(e.target.value);
+
+        const freq = minFreq * Math.pow(maxFreq / minFreq, sliderPos);
+        masterFilter.frequency.setTargetAtTime(
+          freq,
+          audioCtx.currentTime,
+          0.015,
+        );
+        document.getElementById("lpfVal").textContent = Math.round(freq);
+      });
+    </script>
+  </body>
 </html>
